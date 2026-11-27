@@ -33,7 +33,7 @@
     },
     "database-image-asset-field": {
       "status": "present",
-      "evidence": "tester-env seed creates /04 Reference/Launch Database Fixtures with an image attachment assets/acme-launch-beacon-map.svg for database asset-field checks."
+      "evidence": "tester-env seed embeds a real attribute-view database named Launch Assets in /04 Reference/Launch Database Fixtures, with an Attachment (mAsset) column whose Beacon launch map row holds assets/acme-launch-beacon-map.svg as a type image asset."
     },
     "readonly-mode-ui": {
       "status": "present",

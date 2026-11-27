@@ -73,6 +73,7 @@ run_seed_python() {
 import http.cookiejar
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -196,6 +197,10 @@ Allowed status options: Planned, In Review, Ready, and Blocked.
 ## Image Asset Field Fixture
 
 Launch image attachment for database asset-field checks: ![Acme launch beacon map](assets/acme-launch-beacon-map.svg)
+
+## Launch Assets
+
+The launch asset register below tracks release collateral. The Attachment column shows a preview image for each item.
 """),
 ]
 EXPECTED_DOC_PATHS = sorted({p for path, _ in DOCS for p in ["/" + "/".join(path.strip("/").split("/")[:i]) for i in range(1, len(path.strip("/").split("/")) + 1)]})
@@ -262,6 +267,56 @@ def wait_ready():
 def notebooks():
     return request_json("/api/notebook/lsNotebooks", {})["notebooks"]
 
+
+def new_id():
+    import random
+    return time.strftime("%Y%m%d%H%M%S") + "-" + "".join(random.choice("0123456789abcdefghijklmnopqrstuvwxyz") for _ in range(7))
+
+
+def seed_launch_assets_db(notebook_id):
+    fixture = sql(f"SELECT id FROM blocks WHERE box='{notebook_id}' AND type='d' AND hpath='/04 Reference/Launch Database Fixtures'")
+    if 1 != len(fixture):
+        raise AssertionError("launch database fixtures doc not found")
+    doc_id = fixture[0]["id"]
+    anchors = sql(f"SELECT id, parent_id FROM blocks WHERE box='{notebook_id}' AND root_id='{doc_id}' AND content LIKE '%launch asset register%'")
+    if 1 != len(anchors):
+        raise AssertionError("launch assets anchor paragraph not found")
+    anchor_id = anchors[0]["id"]
+    anchor_parent = anchors[0]["parent_id"]
+    ops = request_json("/api/block/insertBlock", {"dataType": "dom", "data": '<div data-type="NodeAttributeView" data-av-type="table"></div>', "parentID": anchor_parent, "previousID": anchor_id})
+    av_block_id = ops[0]["doOperations"][0]["id"]
+    request_json("/api/sqlite/flushTransaction", {})
+    created = sql(f"SELECT markdown FROM blocks WHERE id='{av_block_id}'")
+    if 1 != len(created):
+        raise AssertionError("attribute-view block not found after insert")
+    match = re.search(r'data-av-id="([^"]+)"', created[0]["markdown"] or "")
+    if not match:
+        raise AssertionError("attribute-view block missing av id")
+    av_id = match.group(1)
+    request_json("/api/av/renderAttributeView", {"id": av_id, "blockID": av_block_id})
+    attr = request_json("/api/av/getAttributeView", {"id": av_id})["av"]
+    block_key = None
+    for key_values in attr["keyValues"]:
+        key = key_values["key"]
+        if key["type"] == "block":
+            block_key = key["id"]
+        else:
+            request_json("/api/av/removeAttributeViewKey", {"avID": av_id, "keyID": key["id"]})
+    if block_key is None:
+        raise AssertionError("attribute-view block key not found")
+    asset_key = new_id()
+    request_json("/api/av/addAttributeViewKey", {"avID": av_id, "keyID": asset_key, "keyName": "Attachment", "keyType": "mAsset", "keyIcon": "", "previousKeyID": block_key})
+    request_json("/api/transactions", {"session": "tester-env-seed", "app": "siyuan", "reqId": int(time.time() * 1000), "transactions": [{"doOperations": [
+        {"action": "setAttrViewName", "id": av_id, "data": "Launch Assets"},
+        {"action": "updateAttrViewCol", "avID": av_id, "id": block_key, "name": "Item", "type": "block"},
+    ], "undoOperations": []}]})
+    request_json("/api/av/appendAttributeViewDetachedBlocksWithValues", {"avID": av_id, "blocksValues": [[
+        {"keyID": block_key, "block": {"content": "Beacon launch map"}},
+        {"keyID": asset_key, "mAsset": [{"type": "image", "name": "acme-launch-beacon-map.svg", "content": "assets/acme-launch-beacon-map.svg"}]},
+    ]]})
+    request_json("/api/sqlite/flushTransaction", {})
+
+
 def seed():
     for nb in list(notebooks()):
         if nb.get("name") == SEED_NOTEBOOK:
@@ -273,6 +328,7 @@ def seed():
     multipart_put_file(IMAGE_ASSET_PATH, IMAGE_ASSET_TEXT, "acme-launch-beacon-map.svg", "image/svg+xml")
     for path, markdown in DOCS:
         request_json("/api/filetree/createDocWithMd", {"notebook": notebook_id, "path": path, "markdown": markdown})
+    seed_launch_assets_db(notebook_id)
     request_json("/api/sqlite/flushTransaction", {})
     verify()
     print(f"Seeded {SEED_NOTEBOOK}: 1 notebook, {len(EXPECTED_DOC_PATHS)} visible documents ({len(DOCS)} authored notes), 21 tag mentions, 2 attachments")
@@ -310,7 +366,31 @@ def verify():
     for expected in ["Beacon", "beacon", "Planned", "In Review", "Ready", "Blocked", "acme-launch-beacon-map.svg"]:
         if expected not in fixture_text:
             raise AssertionError(f"database fixture missing {expected}")
-    print("Verified seed state: notebook=Acme Launch Knowledge Base visible_docs=13 authored_notes=7 phrase=checkout beacon friction tag=#launch-2024 attachments=acme-q2-launch-brief.txt,acme-launch-beacon-map.svg database_fixture=Beacon/beacon/status-options/image")
+    av_blocks = sql(f"SELECT id, markdown FROM blocks WHERE box='{nbid}' AND type='av'")
+    if 1 != len(av_blocks):
+        raise AssertionError(f"expected one attribute-view block, found {len(av_blocks)}")
+    av_match = re.search(r'data-av-id="([^"]+)"', av_blocks[0]["markdown"] or "")
+    if not av_match:
+        raise AssertionError("attribute-view block missing av id")
+    av_id = av_match.group(1)
+    attr = request_json("/api/av/getAttributeView", {"id": av_id})["av"]
+    if attr is None or attr.get("name") != "Launch Assets":
+        raise AssertionError("launch assets database name mismatch")
+    columns = [(key_values["key"]["name"], key_values["key"]["type"]) for key_values in attr["keyValues"]]
+    if columns != [("Item", "block"), ("Attachment", "mAsset")]:
+        raise AssertionError(f"launch assets columns differ: {columns}")
+    view = request_json("/api/av/renderAttributeView", {"id": av_id, "blockID": av_blocks[0]["id"]})["view"]
+    rows = view.get("rows") or []
+    if 1 != len(rows):
+        raise AssertionError(f"expected one launch asset row, found {len(rows)}")
+    cells = {cell["value"]["keyID"]: cell["value"] for cell in rows[0]["cells"]}
+    titles = [value.get("block", {}).get("content") for value in cells.values() if value.get("type") == "block"]
+    if "Beacon launch map" not in titles:
+        raise AssertionError("launch assets row Beacon launch map missing")
+    images = [asset.get("content") for value in cells.values() if value.get("type") == "mAsset" for asset in (value.get("mAsset") or []) if asset.get("type") == "image"]
+    if "assets/acme-launch-beacon-map.svg" not in images:
+        raise AssertionError("launch assets image attachment missing")
+    print("Verified seed state: notebook=Acme Launch Knowledge Base visible_docs=13 authored_notes=7 phrase=checkout beacon friction tag=#launch-2024 attachments=acme-q2-launch-brief.txt,acme-launch-beacon-map.svg database_fixture=Beacon/beacon/status-options/image launch_assets_db=Launch Assets/Item=Beacon launch map/Attachment=image:assets/acme-launch-beacon-map.svg")
 
 OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 wait_ready()
