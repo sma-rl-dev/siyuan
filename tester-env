@@ -205,6 +205,10 @@ The launch asset register below tracks release collateral. The Attachment column
 ## Launch Signals
 
 The launch signal register below tracks pilot feedback signals by name and owner.
+
+## Launch Status
+
+The launch status register below tracks workstream status options.
 """),
 ]
 EXPECTED_DOC_PATHS = sorted({p for path, _ in DOCS for p in ["/" + "/".join(path.strip("/").split("/")[:i]) for i in range(1, len(path.strip("/").split("/")) + 1)]})
@@ -380,6 +384,59 @@ def seed_launch_signals_db(notebook_id):
     request_json("/api/sqlite/flushTransaction", {})
 
 
+def seed_launch_status_db(notebook_id):
+    fixture = sql(f"SELECT id FROM blocks WHERE box='{notebook_id}' AND type='d' AND hpath='/04 Reference/Launch Database Fixtures'")
+    if 1 != len(fixture):
+        raise AssertionError("launch database fixtures doc not found")
+    doc_id = fixture[0]["id"]
+    anchors = sql(f"SELECT id, parent_id FROM blocks WHERE box='{notebook_id}' AND root_id='{doc_id}' AND content LIKE '%launch status register%'")
+    if 1 != len(anchors):
+        raise AssertionError("launch status anchor paragraph not found")
+    anchor_id = anchors[0]["id"]
+    anchor_parent = anchors[0]["parent_id"]
+    ops = request_json("/api/block/insertBlock", {"dataType": "dom", "data": '<div data-type="NodeAttributeView" data-av-type="table"></div>', "parentID": anchor_parent, "previousID": anchor_id})
+    av_block_id = ops[0]["doOperations"][0]["id"]
+    request_json("/api/sqlite/flushTransaction", {})
+    created = sql(f"SELECT markdown FROM blocks WHERE id='{av_block_id}'")
+    if 1 != len(created):
+        raise AssertionError("status attribute-view block not found after insert")
+    match = re.search(r'data-av-id="([^"]+)"', created[0]["markdown"] or "")
+    if not match:
+        raise AssertionError("status attribute-view block missing av id")
+    av_id = match.group(1)
+    request_json("/api/av/renderAttributeView", {"id": av_id, "blockID": av_block_id})
+    attr = request_json("/api/av/getAttributeView", {"id": av_id})["av"]
+    block_key = None
+    for key_values in attr["keyValues"]:
+        key = key_values["key"]
+        if key["type"] == "block":
+            block_key = key["id"]
+        else:
+            request_json("/api/av/removeAttributeViewKey", {"avID": av_id, "keyID": key["id"]})
+    if block_key is None:
+        raise AssertionError("status attribute-view block key not found")
+    status_key = new_id()
+    request_json("/api/av/addAttributeViewKey", {"avID": av_id, "keyID": status_key, "keyName": "Status", "keyType": "select", "keyIcon": "", "previousKeyID": block_key})
+    request_json("/api/transactions", {"session": "tester-env-seed", "app": "siyuan", "reqId": int(time.time() * 1000), "transactions": [{"doOperations": [
+        {"action": "setAttrViewName", "id": av_id, "data": "Launch Status"},
+        {"action": "updateAttrViewCol", "avID": av_id, "id": block_key, "name": "Item", "type": "block"},
+    ], "undoOperations": []}]})
+    request_json("/api/av/appendAttributeViewDetachedBlocksWithValues", {"avID": av_id, "blocksValues": [[
+        {"keyID": block_key, "block": {"content": "Retail training"}},
+        {"keyID": status_key, "mSelect": [{"content": "Planned", "color": "1"}]},
+    ], [
+        {"keyID": block_key, "block": {"content": "Localization audit"}},
+        {"keyID": status_key, "mSelect": [{"content": "In Review", "color": "2"}]},
+    ], [
+        {"keyID": block_key, "block": {"content": "App store packet"}},
+        {"keyID": status_key, "mSelect": [{"content": "Ready", "color": "3"}]},
+    ], [
+        {"keyID": block_key, "block": {"content": "Payment fallback"}},
+        {"keyID": status_key, "mSelect": [{"content": "Blocked", "color": "4"}]},
+    ]]})
+    request_json("/api/sqlite/flushTransaction", {})
+
+
 def seed():
     for nb in list(notebooks()):
         if nb.get("name") == SEED_NOTEBOOK:
@@ -393,6 +450,7 @@ def seed():
         request_json("/api/filetree/createDocWithMd", {"notebook": notebook_id, "path": path, "markdown": markdown})
     seed_launch_assets_db(notebook_id)
     seed_launch_signals_db(notebook_id)
+    seed_launch_status_db(notebook_id)
     request_json("/api/sqlite/flushTransaction", {})
     verify()
     print(f"Seeded {SEED_NOTEBOOK}: 1 notebook, {len(EXPECTED_DOC_PATHS)} visible documents ({len(DOCS)} authored notes), 21 tag mentions, 2 attachments")
@@ -431,8 +489,8 @@ def verify():
         if expected not in fixture_text:
             raise AssertionError(f"database fixture missing {expected}")
     av_blocks = sql(f"SELECT id, markdown FROM blocks WHERE box='{nbid}' AND type='av'")
-    if 2 != len(av_blocks):
-        raise AssertionError(f"expected two attribute-view blocks, found {len(av_blocks)}")
+    if 3 != len(av_blocks):
+        raise AssertionError(f"expected three attribute-view blocks, found {len(av_blocks)}")
     av_by_name = {}
     for av_block in av_blocks:
         av_match = re.search(r'data-av-id="([^"]+)"', av_block["markdown"] or "")
@@ -443,7 +501,7 @@ def verify():
         if attr is None or not attr.get("name"):
             raise AssertionError("attribute-view missing name")
         av_by_name[attr["name"]] = (av_id, av_block["id"], attr)
-    if set(av_by_name) != {"Launch Assets", "Launch Signals"}:
+    if set(av_by_name) != {"Launch Assets", "Launch Signals", "Launch Status"}:
         raise AssertionError(f"attribute-view names differ: {sorted(av_by_name)}")
     av_id, av_block_id, attr = av_by_name["Launch Assets"]
     columns = [(key_values["key"]["name"], key_values["key"]["type"]) for key_values in attr["keyValues"]]
@@ -477,7 +535,44 @@ def verify():
                 signal_values.add(value["text"]["content"])
     if signal_values != {"Beacon", "beacon", "beacon checklist", "Harbor relay"}:
         raise AssertionError(f"launch signals Signal values differ: {sorted(signal_values)}")
-    print("Verified seed state: notebook=Acme Launch Knowledge Base visible_docs=13 authored_notes=7 phrase=checkout beacon friction tag=#launch-2024 attachments=acme-q2-launch-brief.txt,acme-launch-beacon-map.svg database_fixture=Beacon/beacon/status-options/image launch_assets_db=Launch Assets/Item=Beacon launch map/Attachment=image:assets/acme-launch-beacon-map.svg launch_signals_db=Launch Signals/Item+Signal=Beacon/beacon/Owner")
+    av_id, av_block_id, attr = av_by_name["Launch Status"]
+    status_key_id = None
+    columns = []
+    for key_values in attr["keyValues"]:
+        key = key_values["key"]
+        columns.append((key["name"], key["type"]))
+        if key["name"] == "Status":
+            status_key_id = key["id"]
+            option_names = sorted(opt.get("name") for opt in key.get("options") or [])
+            if option_names != ["Blocked", "In Review", "Planned", "Ready"]:
+                raise AssertionError(f"launch status options differ: {option_names}")
+    if columns != [("Item", "block"), ("Status", "select")]:
+        raise AssertionError(f"launch status columns differ: {columns}")
+    if status_key_id is None:
+        raise AssertionError("launch status Status key not found")
+    view = request_json("/api/av/renderAttributeView", {"id": av_id, "blockID": av_block_id})["view"]
+    rows = view.get("rows") or []
+    if 4 != len(rows):
+        raise AssertionError(f"expected four launch status rows, found {len(rows)}")
+    status_values = {}
+    for row in rows:
+        title = None
+        status = None
+        for cell in row["cells"]:
+            value = cell["value"]
+            if value.get("type") == "block" and (value.get("block") or {}).get("content"):
+                title = value["block"]["content"]
+            if value.get("keyID") == status_key_id:
+                selected = [opt.get("content") for opt in value.get("mSelect") or [] if opt.get("content")]
+                if selected:
+                    status = selected[0]
+        if title is not None:
+            status_values[title] = status
+    if status_values != {"Retail training": "Planned", "Localization audit": "In Review", "App store packet": "Ready", "Payment fallback": "Blocked"}:
+        raise AssertionError(f"launch status row values differ: {status_values}")
+    if not all(status_values.values()):
+        raise AssertionError("launch status has an empty select cell")
+    print("Verified seed state: notebook=Acme Launch Knowledge Base visible_docs=13 authored_notes=7 phrase=checkout beacon friction tag=#launch-2024 attachments=acme-q2-launch-brief.txt,acme-launch-beacon-map.svg database_fixture=Beacon/beacon/status-options/image launch_assets_db=Launch Assets/Item=Beacon launch map/Attachment=image:assets/acme-launch-beacon-map.svg launch_signals_db=Launch Signals/Item+Signal=Beacon/beacon/Owner launch_status_db=Launch Status/Item+Status=Planned/In Review/Ready/Blocked")
 
 OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 wait_ready()

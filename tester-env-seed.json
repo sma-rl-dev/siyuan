@@ -41,7 +41,7 @@
     },
     "database-select-options": {
       "status": "present",
-      "evidence": "tester-env seed creates /04 Reference/Launch Database Fixtures with deterministic status options Planned, In Review, Ready, and Blocked."
+      "evidence": "tester-env seed creates a real attribute-view database named Launch Status in /04 Reference/Launch Database Fixtures, with a select column Status holding exactly options Planned, In Review, Ready, and Blocked across four rows (Retail training/Planned, Localization audit/In Review, App store packet/Ready, Payment fallback/Blocked)."
     }
   }
 }
