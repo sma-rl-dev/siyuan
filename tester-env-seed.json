@@ -29,7 +29,7 @@
     },
     "database-mixed-case-beacon-values": {
       "status": "present",
-      "evidence": "tester-env seed creates a real attribute-view database named Launch Signals in /04 Reference/Launch Database Fixtures, with a Signal (text) column holding exact values Beacon and beacon across two rows (Harbor pilot review / Downtown pilot review)."
+      "evidence": "tester-env seed creates a real attribute-view database named Launch Signals in /04 Reference/Launch Database Fixtures, with a Signal (text) column holding Beacon, beacon, beacon checklist, and Harbor relay across four rows (Harbor/Downtown/Uptown/Riverside pilot reviews)."
     },
     "database-image-asset-field": {
       "status": "present",

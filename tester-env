@@ -368,6 +368,14 @@ def seed_launch_signals_db(notebook_id):
         {"keyID": block_key, "block": {"content": "Downtown pilot review"}},
         {"keyID": signal_key, "text": {"content": "beacon"}},
         {"keyID": owner_key, "text": {"content": "Mateo Rossi"}},
+    ], [
+        {"keyID": block_key, "block": {"content": "Uptown pilot review"}},
+        {"keyID": signal_key, "text": {"content": "beacon checklist"}},
+        {"keyID": owner_key, "text": {"content": "Linh Tran"}},
+    ], [
+        {"keyID": block_key, "block": {"content": "Riverside pilot review"}},
+        {"keyID": signal_key, "text": {"content": "Harbor relay"}},
+        {"keyID": owner_key, "text": {"content": "Sofia Iversen"}},
     ]]})
     request_json("/api/sqlite/flushTransaction", {})
 
@@ -459,15 +467,15 @@ def verify():
         raise AssertionError(f"launch signals columns differ: {columns}")
     view = request_json("/api/av/renderAttributeView", {"id": av_id, "blockID": av_block_id})["view"]
     rows = view.get("rows") or []
-    if 2 != len(rows):
-        raise AssertionError(f"expected two launch signal rows, found {len(rows)}")
+    if 4 != len(rows):
+        raise AssertionError(f"expected four launch signal rows, found {len(rows)}")
     signal_values = set()
     for row in rows:
         for cell in row["cells"]:
             value = cell["value"]
             if key_names.get(value.get("keyID")) == "Signal" and (value.get("text") or {}).get("content") is not None:
                 signal_values.add(value["text"]["content"])
-    if signal_values != {"Beacon", "beacon"}:
+    if signal_values != {"Beacon", "beacon", "beacon checklist", "Harbor relay"}:
         raise AssertionError(f"launch signals Signal values differ: {sorted(signal_values)}")
     print("Verified seed state: notebook=Acme Launch Knowledge Base visible_docs=13 authored_notes=7 phrase=checkout beacon friction tag=#launch-2024 attachments=acme-q2-launch-brief.txt,acme-launch-beacon-map.svg database_fixture=Beacon/beacon/status-options/image launch_assets_db=Launch Assets/Item=Beacon launch map/Attachment=image:assets/acme-launch-beacon-map.svg launch_signals_db=Launch Signals/Item+Signal=Beacon/beacon/Owner")
 
